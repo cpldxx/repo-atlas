@@ -32,6 +32,21 @@ def test_other_sites_and_rebinding_hosts_are_refused(env):
     assert c.get("/api/health", headers={"host": "attacker.example:47821"}).status_code == 403
 
 
+def test_opaque_origin_pages_are_refused(env, monkeypatch):
+    """Any website can send `Origin: null` (from a sandboxed iframe), and a POST with no body needs no preflight, so
+    without this check another site could make the server call the model with the saved key, node after node."""
+    c, _, _ = env
+    from repo_atlas import ingest
+    started = []
+    monkeypatch.setattr(ingest, "start", lambda url, **kw: started.append(url) or "a__b")
+    assert c.post("/api/repos/a__b/explain", params={"node": "n"}, headers={"origin": "null"}).status_code == 403
+    assert c.post("/api/settings/check", headers={"origin": "null"}).status_code == 403
+    assert c.post("/api/repos", json={"url": "a/b"}, headers={"origin": "null"}).status_code == 403
+    assert started == []
+    assert c.post("/api/repos", json={"url": "a/b"}, headers={"origin": "http://127.0.0.1:47821"}).status_code == 202
+    assert started == ["a/b"]
+
+
 def test_settings_never_return_the_key_and_file_is_private(env):
     c, llm, tmp = env
     st = c.get("/api/settings").json()

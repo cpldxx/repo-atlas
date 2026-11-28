@@ -22,11 +22,11 @@ async def local_only(request: Request, call_next):
     """This server runs git and can hold an API key, so only pages it serves itself may call it.
 
     A Host check stops DNS-rebinding pages; an Origin check stops other websites in the same browser from
-    posting to it.
+    posting to it. "null" is refused too: any site can send it from a sandboxed iframe, and the screens never do.
     """
     host = request.headers.get("host", "")
     origin = request.headers.get("origin")
-    if not LOCAL_HOST.match(host) or (origin and origin != "null" and not LOCAL_ORIGIN.match(origin)):
+    if not LOCAL_HOST.match(host) or (origin is not None and not LOCAL_ORIGIN.match(origin)):
         return JSONResponse({"detail": "forbidden"}, status_code=403)
     response = await call_next(request)
     # The page's files come out of the installed package with old timestamps, so without this a browser may keep
