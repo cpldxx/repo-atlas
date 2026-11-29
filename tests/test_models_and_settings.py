@@ -160,3 +160,19 @@ def test_model_prompts_address_anyone_reading_the_code_not_a_new_team_member(mon
     for text in prompts:
         for phrase in ("joined the team", "new hire", "first day", "onboard", "새로 합류", "신입", "첫날"):
             assert phrase not in text.lower(), phrase
+
+
+def test_an_ollama_model_named_without_a_tag_is_found(env, monkeypatch):
+    """`ollama pull qwen2.5-coder` lists the model as qwen2.5-coder:latest, and Ollama accepts either name, so
+    ATLAS_CHAT_MODEL=qwen2.5-coder must not leave the app without a model."""
+    _, llm, _ = env
+    from repo_atlas import config
+    monkeypatch.setattr(llm, "models", lambda refresh=False: ["qwen2.5-coder:latest", "llama3:8b", "nomic-embed-text:latest"])
+    monkeypatch.setattr(config, "CHAT_MODEL", "qwen2.5-coder")
+    assert llm.provider() == "ollama" and llm.pick_chat_model() == "qwen2.5-coder:latest"
+    monkeypatch.setattr(config, "CHAT_MODEL", "llama3:8b")
+    assert llm.pick_chat_model() == "llama3:8b"
+    monkeypatch.setattr(config, "CHAT_MODEL", "llama3")   # only llama3:8b is installed, not llama3:latest
+    assert llm.pick_chat_model() is None and llm.provider() == "none"
+    llm.save_settings({"ollama_model": "qwen2.5-coder"})
+    assert llm.pick_chat_model() == "qwen2.5-coder:latest"

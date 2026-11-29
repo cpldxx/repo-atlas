@@ -99,7 +99,8 @@ def _ollama_chat_model() -> str | None:
     have = [m for m in models() if "embed" not in m]
     want = settings()["ollama_model"] or config.CHAT_MODEL
     if want:
-        return want if want in have else None
+        # A model pulled without a tag is listed as name:latest, and Ollama accepts either name
+        return next((m for m in (want, want + ":latest") if m in have), None)
     for m in config.CHAT_PREFERENCE:
         if m in have:
             return m
