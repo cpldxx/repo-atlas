@@ -234,3 +234,26 @@ def test_search_falls_back_to_words_when_the_query_cannot_be_embedded(built, tmp
         assert retrieve.search("o__v", "check password")[0]["id"] == "s:check"
         events = list(retrieve.ask("o__v", "check password"))
         assert events[0]["type"] == "sources" and events[-1]["type"] == "done"
+
+
+def test_a_repository_is_still_ready_when_its_code_cannot_be_embedded(tmp_path, monkeypatch):
+    import httpx
+    from repo_atlas import config, llm, retrieve, store
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "atlas.db")
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    monkeypatch.setattr(config, "SETTINGS_PATH", tmp_path / "config.json")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(retrieve, "_cache", {})
+    monkeypatch.setattr(llm, "models", lambda refresh=False: [])
+    monkeypatch.setattr(ingest, "clone", lambda owner, name, dest: "abc")
+    monkeypatch.setattr(ingest, "run_graphify", lambda src, out: GRAPH)
+
+    def stopped(texts):
+        raise httpx.ConnectError("connection refused")
+    for embed in (stopped, lambda texts: [[0.1] * 4]):   # Ollama stopped mid-read / it answered for fewer texts
+        monkeypatch.setattr(llm, "embed", embed)
+        rid = ingest.ingest("o/e", refresh=True)
+        r = store.repo(rid)
+        assert r["status"] == "ready" and r["error"] is None and r["stats"]["indexed"] == 0
+        assert retrieve.search(rid, "check password")[0]["id"] == "s:check"   # search by words still works

@@ -82,12 +82,17 @@ def _corpus(rid: str) -> tuple[list[dict], list[str]]:
 
 
 def build_index(rid: str) -> int:
-    """Embed every node once and store the vectors. Returns how many were embedded."""
+    """Embed every node once and store the vectors. Returns how many were embedded: 0 when there is no embedding model
+    or embedding failed (Ollama stopped, a request timed out). That must not fail the whole read of the repository:
+    the maps are built by then, and search can still rank by words."""
     nodes, texts = _corpus(rid)
     rich = ["search_document: " + t[:1800] for t in texts]   # names, descriptions and the code itself
-    vecs = llm.embed(rich)
+    try:
+        vecs = llm.embed(rich)
+    except (httpx.HTTPError, KeyError, ValueError):
+        vecs = None
     _cache.pop(rid, None)
-    if not vecs:
+    if not vecs or len(vecs) != len(nodes):
         return 0
     arr = np.asarray(vecs, dtype=np.float32)
     arr /= np.linalg.norm(arr, axis=1, keepdims=True) + 1e-9
