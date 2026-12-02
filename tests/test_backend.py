@@ -257,3 +257,33 @@ def test_a_repository_is_still_ready_when_its_code_cannot_be_embedded(tmp_path, 
         r = store.repo(rid)
         assert r["status"] == "ready" and r["error"] is None and r["stats"]["indexed"] == 0
         assert retrieve.search(rid, "check password")[0]["id"] == "s:check"   # search by words still works
+
+
+def test_reading_a_repository_again_keeps_it_when_the_commit_is_unchanged(tmp_path, monkeypatch):
+    from repo_atlas import config, llm, retrieve, store
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "atlas.db")
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    monkeypatch.setattr(config, "SETTINGS_PATH", tmp_path / "config.json")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(retrieve, "_cache", {})
+    monkeypatch.setattr(config, "DEFAULT_LANG", "en")
+    monkeypatch.setattr(llm, "models", lambda refresh=False: [])
+    monkeypatch.setattr(ingest, "clone", lambda owner, name, dest: "abc")
+    built = []
+    monkeypatch.setattr(ingest, "run_graphify", lambda src, out: built.append(1) or GRAPH)
+    from fastapi.testclient import TestClient
+    from repo_atlas.api import app
+    c = TestClient(app)
+
+    def read(**kw):   # the way the screens do it: queued in the background
+        r = c.post("/api/repos", json={"url": "https://github.com/o/k", **kw})
+        assert r.status_code == 202
+        ingest._jobs["o__k"].join(timeout=30)
+        assert store.repo("o__k")["status"] == "ready"
+        return len(built)
+
+    assert read() == 1
+    assert read() == 1                 # same commit: the stored map is kept, nothing is parsed or described again
+    assert read(refresh=True) == 2     # a refresh rebuilds
+    assert read(lang="ko") == 3        # so does asking for names in another language

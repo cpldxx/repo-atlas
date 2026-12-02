@@ -1,8 +1,8 @@
 """GitHub URL -> shallow clone -> Graphify (local AST, no model) -> layers -> SQLite.
 
-A repository is read once. Coming back to it loads the stored graph; a refresh
-only rebuilds when the commit changed, and Graphify's own cache re-parses only
-the files that changed.
+A repository is read once. Coming back to it keeps the stored graph while the
+commit and the language are unchanged; `refresh` rebuilds anyway, and Graphify's
+own cache re-parses only the files that changed.
 """
 from __future__ import annotations
 
@@ -81,19 +81,23 @@ def paths(rid: str) -> tuple[Path, Path]:
     return config.repo_paths(rid)
 
 
-def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: str | None = None) -> str:
-    """Run the whole pipeline in the calling thread. Returns the repo id."""
+def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: str | None = None,
+           prev: dict | None = None) -> str:
+    """Run the whole pipeline in the calling thread. Returns the repo id.
+
+    `prev` is the repository's row as it was before start() queued this read and marked it as working.
+    """
     owner, name = parse_url(url)
     rid = repo_id(owner, name)
     store.init()
     lang = lang or config.DEFAULT_LANG
-    prev = store.repo(rid)
+    prev = prev or store.repo(rid)
     store.upsert_repo(rid, url=f"https://github.com/{owner}/{name}", owner=owner, name=name,
                       status="working", stage="clone", error=None, lang=lang)
     try:
         src, out = paths(rid)
         sha = clone(owner, name, src)
-        if prev and prev["status"] == "ready" and prev["commit_sha"] == sha and not refresh:
+        if prev and prev["status"] == "ready" and prev["commit_sha"] == sha and prev["lang"] == lang and not refresh:
             store.upsert_repo(rid, status="ready", stage="done")
             return rid
 
@@ -129,12 +133,13 @@ def start(url: str, *, refresh: bool = False, lang: str | None = None) -> str:
         t = _jobs.get(rid)
         if t and t.is_alive():
             return rid
+        prev = store.repo(rid)   # read before it is marked as working, so ingest can still see it was ready
         store.upsert_repo(rid, url=f"https://github.com/{owner}/{name}", owner=owner, name=name,
                           status="working", stage="queued", error=None)
 
         def work():
             try:
-                ingest(url, refresh=refresh, lang=lang)
+                ingest(url, refresh=refresh, lang=lang, prev=prev)
             except Exception:
                 pass  # already recorded on the repo row
 
