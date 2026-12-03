@@ -92,8 +92,9 @@ def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: st
     store.init()
     lang = lang or config.DEFAULT_LANG
     prev = prev or store.repo(rid)
+    # `lang` is the language of the stored names and descriptions, so it changes only when they are replaced
     store.upsert_repo(rid, url=f"https://github.com/{owner}/{name}", owner=owner, name=name,
-                      status="working", stage="clone", error=None, lang=lang)
+                      status="working", stage="clone", error=None)
     try:
         src, out = paths(rid)
         sha = clone(owner, name, src)
@@ -108,9 +109,10 @@ def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: st
         built = layering.build(graph)
         if not any(n["level"] == 1 for n in built["nodes"]):
             raise RuntimeError("no source files that Graphify can read were found in this repository")
-        store.replace_graph(rid, built["nodes"], built["edges"])
+        # names and descriptions written in another language are not carried into this one
+        store.replace_graph(rid, built["nodes"], built["edges"], keep_text=bool(prev) and prev["lang"] == lang)
         stats = built["stats"]
-        store.upsert_repo(rid, stats=stats)
+        store.upsert_repo(rid, stats=stats, lang=lang)
 
         if with_model:
             store.upsert_repo(rid, stage="describe")

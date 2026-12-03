@@ -94,11 +94,14 @@ def repos() -> list[dict]:
 
 
 # ---- graph -------------------------------------------------------------------
-def replace_graph(rid: str, nodes: list[dict], edges: list[dict]) -> None:
-    """Swap in a freshly built graph. Titles and summaries written earlier are kept by node id."""
+def replace_graph(rid: str, nodes: list[dict], edges: list[dict], keep_text: bool = True) -> None:
+    """Swap in a freshly built graph. Titles and summaries written earlier are kept by node id, unless `keep_text`
+    is false (they were written in another language)."""
     with db() as c:
-        old = {r["id"]: (r["title"], r["summary"]) for r in c.execute(
-            "SELECT id, title, summary FROM nodes WHERE repo_id=? AND (title IS NOT NULL OR summary IS NOT NULL)", (rid,))}
+        old = {}
+        if keep_text:
+            old = {r["id"]: (r["title"], r["summary"]) for r in c.execute(
+                "SELECT id, title, summary FROM nodes WHERE repo_id=? AND (title IS NOT NULL OR summary IS NOT NULL)", (rid,))}
         c.execute("DELETE FROM nodes WHERE repo_id=?", (rid,))
         c.execute("DELETE FROM edges WHERE repo_id=?", (rid,))
         rows = []

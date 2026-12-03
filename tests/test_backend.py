@@ -287,3 +287,39 @@ def test_reading_a_repository_again_keeps_it_when_the_commit_is_unchanged(tmp_pa
     assert read() == 1                 # same commit: the stored map is kept, nothing is parsed or described again
     assert read(refresh=True) == 2     # a refresh rebuilds
     assert read(lang="ko") == 3        # so does asking for names in another language
+
+
+def test_reading_a_repository_in_another_language_drops_the_old_names_and_descriptions(tmp_path, monkeypatch):
+    from repo_atlas import config, describe, llm, retrieve, store
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "atlas.db")
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    monkeypatch.setattr(config, "SETTINGS_PATH", tmp_path / "config.json")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(retrieve, "_cache", {})
+    monkeypatch.setattr(llm, "models", lambda refresh=False: [])
+    monkeypatch.setattr(ingest, "run_graphify", lambda src, out: GRAPH)
+    monkeypatch.setattr(ingest, "clone", lambda owner, name, dest: "abc")
+
+    def read(lang, **kw):
+        rid = ingest.ingest("o/l", lang=lang, **kw)
+        return {n["id"]: n for n in store.all_nodes(rid)}
+
+    nodes = read("en")
+    fid = next(i for i, n in nodes.items() if n["level"] == 1)
+    store.set_text("o__l", fid, summary="Checks the password.")    # an English description written on demand
+    assert read("en", refresh=True)[fid]["summary"] == "Checks the password."   # a rebuild keeps it
+
+    def offline(owner, name, dest):
+        raise RuntimeError("could not resolve host")
+    monkeypatch.setattr(ingest, "clone", offline)
+    with pytest.raises(RuntimeError):
+        read("ko")                                    # a read in Korean that fails before anything is rebuilt
+    assert store.repo("o__l")["lang"] == "en"          # still says what language the stored text is in
+    monkeypatch.setattr(ingest, "clone", lambda owner, name, dest: "abc")
+
+    nodes = read("ko")
+    assert store.repo("o__l")["lang"] == "ko"
+    assert nodes[fid]["summary"] is None               # not served as if it were Korean
+    assert nodes["a:external"]["title"] == describe.EXT_TEXT["ko"][0]
+    assert describe.explain("o__l", fid, "ko")["summary"] != "Checks the password."
