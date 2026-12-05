@@ -149,3 +149,17 @@ def start(url: str, *, refresh: bool = False, lang: str | None = None) -> str:
         _jobs[rid] = t
         t.start()
     return rid
+
+
+def forget(rid: str) -> bool:
+    """Delete a repository's stored graph and its local clone. Refused (False) while it is being read: the read would
+    go on and write the repository back with no URL or name."""
+    with _lock:   # so no read can start between the check and the delete
+        t = _jobs.get(rid)
+        if t and t.is_alive():
+            return False
+        store.delete_repo(rid)
+        target = (config.REPOS / rid).resolve()
+        if target.parent == config.REPOS.resolve() and target.is_dir():
+            shutil.rmtree(target)
+    return True

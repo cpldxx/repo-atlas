@@ -123,14 +123,10 @@ def get_repo(rid: str):
 @app.delete("/api/repos/{rid}", status_code=204)
 def delete_repo(rid: str):
     """Forget a repository: its stored graph and its local clone."""
-    import re
-    import shutil
     if not store.repo(rid) or not re.fullmatch(r"[a-z0-9_.-]+", rid):
         raise HTTPException(404, "repository not found")
-    store.delete_repo(rid)
-    target = (config.REPOS / rid).resolve()
-    if target.parent == config.REPOS.resolve() and target.is_dir():
-        shutil.rmtree(target)
+    if not ingest.forget(rid):
+        raise HTTPException(409, "repository is still being read; delete it once that has finished")
 
 
 @app.get("/api/repos/{rid}/layers/{level}")

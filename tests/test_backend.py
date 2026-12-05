@@ -323,3 +323,41 @@ def test_reading_a_repository_in_another_language_drops_the_old_names_and_descri
     assert nodes[fid]["summary"] is None               # not served as if it were Korean
     assert nodes["a:external"]["title"] == describe.EXT_TEXT["ko"][0]
     assert describe.explain("o__l", fid, "ko")["summary"] != "Checks the password."
+
+
+def test_a_repository_is_not_deleted_while_it_is_being_read(tmp_path, monkeypatch):
+    import threading
+    from repo_atlas import config, llm, retrieve, store
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "atlas.db")
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    monkeypatch.setattr(config, "SETTINGS_PATH", tmp_path / "config.json")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(retrieve, "_cache", {})
+    monkeypatch.setattr(llm, "models", lambda refresh=False: [])
+    cloning, go = threading.Event(), threading.Event()
+
+    def slow_clone(owner, name, dest):
+        cloning.set()
+        assert go.wait(timeout=30)
+        dest.mkdir(parents=True, exist_ok=True)
+        return "abc"
+    monkeypatch.setattr(ingest, "clone", slow_clone)
+    monkeypatch.setattr(ingest, "run_graphify", lambda src, out: GRAPH)
+    from fastapi.testclient import TestClient
+    from repo_atlas.api import app
+    c = TestClient(app)
+
+    assert c.post("/api/repos", json={"url": "https://github.com/o/d"}).status_code == 202
+    assert cloning.wait(timeout=30)
+    try:
+        r = c.delete("/api/repos/o__d")
+    finally:
+        go.set()
+        ingest._jobs["o__d"].join(timeout=30)
+    assert r.status_code == 409
+    # the read ends normally, instead of writing the repository back with no URL or name
+    repo = store.repo("o__d")
+    assert repo["status"] == "ready" and repo["url"] == "https://github.com/o/d" and repo["owner"] == "o"
+    assert c.delete("/api/repos/o__d").status_code == 204   # once it has finished it can be deleted
+    assert store.repo("o__d") is None and not (tmp_path / "repos" / "o__d").exists()

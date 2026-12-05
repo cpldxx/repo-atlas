@@ -92,7 +92,7 @@ Only requests from your own machine are answered.
 | Request | What it does |
 |---|---|
 | `GET /api/health` | Server and local model status |
-| `GET /api/repos` · `POST /api/repos {url, refresh?, lang?}` · `DELETE /api/repos/{id}` | List, start reading (in the background), delete |
+| `GET /api/repos` · `POST /api/repos {url, refresh?, lang?}` · `DELETE /api/repos/{id}` | List, start reading (in the background), delete (409 while it is still being read) |
 | `GET /api/repos/{id}` | Progress (`status`, `stage`) and counts per layer |
 | `GET /api/repos/{id}/layers/{0-4}?limit&offset&under` | One layer's nodes and arrows |
 | `GET /api/repos/{id}/branch?rel=inside\|calls\|callers&node=&limit&offset` | One branch of the mind map: what is inside a node, what it calls, or what calls it (no node: the top-level areas) |
