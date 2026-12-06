@@ -176,3 +176,31 @@ def test_an_ollama_model_named_without_a_tag_is_found(env, monkeypatch):
     assert llm.pick_chat_model() is None and llm.provider() == "none"
     llm.save_settings({"ollama_model": "qwen2.5-coder"})
     assert llm.pick_chat_model() == "qwen2.5-coder:latest"
+
+
+def test_ollama_host_is_read_the_way_ollama_reads_it(tmp_path):
+    """OLLAMA_HOST=0.0.0.0 is how Ollama is told to listen on every address. Ollama reads a bare host as http on
+    port 11434; read as a URL it meant port 80 on 0.0.0.0, and Ollama looked unreachable."""
+    import subprocess
+    import sys
+    from repo_atlas import config
+    assert config._ollama_address("") == "http://127.0.0.1:11434"
+    assert config._ollama_address("0.0.0.0") == "http://127.0.0.1:11434"
+    assert config._ollama_address("0.0.0.0:8080") == "http://127.0.0.1:8080"
+    assert config._ollama_address("[::]:11434") == "http://127.0.0.1:11434"
+    assert config._ollama_address("localhost") == "http://localhost:11434"
+    assert config._ollama_address("192.168.1.20:11500") == "http://192.168.1.20:11500"
+    assert config._ollama_address("::1") == "http://[::1]:11434"
+    assert config._ollama_address("[::1]:11500") == "http://[::1]:11500"
+    assert config._ollama_address("http://gpu-box:8000") == "http://gpu-box:8000"   # a URL is used as written
+    assert config._ollama_address("https://ollama.example") == "https://ollama.example"
+
+    def started_with(**env):
+        base = {k: v for k, v in os.environ.items() if k not in ("ATLAS_OLLAMA_URL", "OLLAMA_HOST")}
+        out = subprocess.run([sys.executable, "-c", "from repo_atlas import config; print(config.OLLAMA_URL)"],
+                             env={**base, "ATLAS_DATA": str(tmp_path), **env}, capture_output=True, text=True, check=True)
+        return out.stdout.strip()
+
+    assert started_with() == "http://127.0.0.1:11434"
+    assert started_with(OLLAMA_HOST="0.0.0.0") == "http://127.0.0.1:11434"
+    assert started_with(OLLAMA_HOST="0.0.0.0", ATLAS_OLLAMA_URL="http://gpu-box:11434") == "http://gpu-box:11434"
