@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 
 from . import config, store
 
@@ -27,7 +28,8 @@ def _flow(e: dict, level: int) -> dict:
 def github_url(repo: dict, n: dict) -> str | None:
     if not repo.get("url") or not repo.get("commit_sha") or n["kind"] == "external":
         return None
-    base, sha, path = repo["url"], repo["commit_sha"], (n.get("path") or "")
+    # a folder named "C#" or a file with a space, "?" or "%" in its name would otherwise cut the link short
+    base, sha, path = repo["url"], repo["commit_sha"], quote(n.get("path") or "")
     if n["level"] <= 1:
         anchor = ""
         if n["level"] == 0 and n.get("line"):

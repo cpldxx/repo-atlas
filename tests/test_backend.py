@@ -122,6 +122,18 @@ def test_code_of_a_function_keeps_going_through_a_multi_line_string():
     assert query._block_end(src, 12) == 16      # the string closes mid-line; the next column-0 line still ends it
 
 
+def test_github_links_work_for_paths_with_characters_a_url_treats_specially():
+    from repo_atlas import query
+    repo = {"url": "https://github.com/o/r", "commit_sha": "abc"}
+    sym_ = {"level": 0, "kind": "function", "path": "C#/100% done?/My File.cs", "line": 5, "end_line": 9}
+    # unescaped, "#" would cut the path short and turn the rest into the page anchor
+    assert query.github_url(repo, sym_) == "https://github.com/o/r/blob/abc/C%23/100%25%20done%3F/My%20File.cs#L5-L9"
+    assert query.github_url(repo, {"level": 2, "kind": "module", "path": "C#/lib"}) == "https://github.com/o/r/tree/abc/C%23/lib"
+    plain = {"level": 1, "kind": "file", "path": "app/[id]/+page.svelte"}
+    assert query.github_url(repo, plain) == "https://github.com/o/r/blob/abc/app/%5Bid%5D/%2Bpage.svelte"
+    assert query.github_url(repo, {"level": 4, "kind": "area", "path": "."}) == "https://github.com/o/r/tree/abc"
+
+
 def test_top_level_code_and_constants_survive_odd_lines(monkeypatch):
     from repo_atlas import query
     src = ("import x", "(async () => {", "  await main()", "})()", 'PATTERN = r"[("', "LIMIT = 3")
