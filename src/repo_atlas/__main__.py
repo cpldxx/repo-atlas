@@ -98,6 +98,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{rid}: {r['status']} in {time.time() - t:.1f}s  commit {r['commit_sha'][:10]}")
         print("levels", r["stats"].get("levels"), "described", r["stats"].get("described"), "indexed", r["stats"].get("indexed"))
     elif args.cmd == "ask":
+        # the same checks as the API, so a mistyped id never sends the question to the model with no code to go on
+        repo = store.repo(args.repo)
+        if not repo:
+            known = ", ".join(r["id"] for r in store.repos()) or "none yet"
+            print(f"No repository with the id {args.repo!r}. Ids you can ask about: {known}. "
+                  "Read a new one with: repo-atlas ingest <github-url>", file=sys.stderr)
+            return 1
+        if repo["status"] != "ready" and not store.count_at(args.repo, 1):
+            why = f": {repo['error']}" if repo["error"] else ""
+            print(f"{args.repo} is not ready yet (status: {repo['status']}, stage: {repo['stage']}){why}", file=sys.stderr)
+            return 1
+        if args.node and not store.node(args.repo, args.node):
+            print(f"No node {args.node!r} in {args.repo}.", file=sys.stderr)
+            return 1
         for ev in retrieve.ask(args.repo, args.question, args.node, args.level, args.lang):
             if ev["type"] == "sources":
                 for src in ev["sources"]:

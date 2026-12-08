@@ -373,3 +373,33 @@ def test_a_repository_is_not_deleted_while_it_is_being_read(tmp_path, monkeypatc
     assert repo["status"] == "ready" and repo["url"] == "https://github.com/o/d" and repo["owner"] == "o"
     assert c.delete("/api/repos/o__d").status_code == 204   # once it has finished it can be deleted
     assert store.repo("o__d") is None and not (tmp_path / "repos" / "o__d").exists()
+
+
+def test_command_line_ask_does_not_call_the_model_for_a_repository_it_cannot_answer_from(built, tmp_path, monkeypatch, capsys):
+    from repo_atlas import __main__ as cli
+    from repo_atlas import config, llm, retrieve, store
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "atlas.db")
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    monkeypatch.setattr(config, "SETTINGS_PATH", tmp_path / "config.json")
+    monkeypatch.setattr(retrieve, "_cache", {})
+    calls = []
+    monkeypatch.setattr(llm, "pick_chat_model", lambda: "some-model")   # a model is connected, and may cost money
+    monkeypatch.setattr(llm, "chat", lambda messages, **kw: calls.append("chat") or "{}")
+    monkeypatch.setattr(llm, "chat_stream", lambda messages, **kw: calls.append("stream") or iter(["An answer [1]."]))
+    monkeypatch.setattr(llm, "embed", lambda texts: None)
+    store.init()
+    store.upsert_repo("o__q", url="https://github.com/o/q", owner="o", name="q", status="ready", stage="done")
+    store.replace_graph("o__q", built["nodes"], built["edges"])
+    store.upsert_repo("o__w", url="https://github.com/o/w", owner="o", name="w", status="error", stage="clone",
+                      error="could not resolve host")
+
+    for argv in (["ask", "o/q", "Where is the password checked?"],              # the URL form instead of the id
+                 ["ask", "o__w", "Where is the password checked?"],             # a read that failed: nothing stored
+                 ["ask", "o__q", "Where is it checked?", "--node", "s:nope"]):  # an item that isn't in it
+        assert cli.main(argv) == 1
+        assert calls == []
+    assert "o__q" in capsys.readouterr().err   # says which ids there are
+
+    assert cli.main(["ask", "o__q", "Where is the password checked?"]) == 0
+    assert calls == ["chat", "stream"]
