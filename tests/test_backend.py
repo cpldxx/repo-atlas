@@ -155,6 +155,27 @@ def test_class_code_runs_through_its_methods(tmp_path, monkeypatch):
     assert (fn["start"], fn["end"]) == (5, 7)   # anything else keeps its stored end line
 
 
+def test_code_of_a_decorated_function_starts_at_its_own_decorator(tmp_path, monkeypatch):
+    from repo_atlas import config, query
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    f = tmp_path / "repos" / "o__r" / "src" / "routes.py"
+    f.parent.mkdir(parents=True)
+    f.write_text('router = APIRouter()\n\n\n@router.get("/")\ndef read_items():\n    return []\n\n\n'
+                 '@router.get(\n    "/{id}",\n    response_model=Item,\n)\ndef read_item(id):\n    return id\n'
+                 '@router.delete("/{id}")\n@requires_admin\ndef delete_item(id):\n    pass\n')
+    # Graphify gives the line of `def`, and a stored end line runs up to the next `def`, so the route of one
+    # function used to show up at the end of the one above it and be missing from its own code
+    first = query.snippet("o__r", {"level": 0, "path": "routes.py", "line": 5, "end_line": 12, "kind": "function"})
+    assert (first["start"], first["end"]) == (4, 6) and first["text"].splitlines()[0] == '@router.get("/")'
+    assert "{id}" not in first["text"]
+    second = query.snippet("o__r", {"level": 0, "path": "routes.py", "line": 13, "end_line": 16, "kind": "function"})
+    assert (second["start"], second["end"]) == (9, 14)   # a decorator written over several lines comes whole
+    assert "response_model=Item" in second["text"] and "delete" not in second["text"]
+    last = query.snippet("o__r", {"level": 0, "path": "routes.py", "line": 17, "end_line": None, "kind": "function"})
+    assert (last["start"], last["end"]) == (15, 18)      # stacked decorators; the code above them is not taken
+    assert last["text"].splitlines()[:2] == ['@router.delete("/{id}")', "@requires_admin"]
+
+
 def test_api_on_a_stored_graph(built, tmp_path, monkeypatch):
     from repo_atlas import config, llm, store
     monkeypatch.setattr(config, "DATA", tmp_path)

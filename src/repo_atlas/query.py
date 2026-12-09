@@ -83,6 +83,28 @@ def _block_end(lines: tuple[str, ...], start: int) -> int:
     return end
 
 
+def _decorated_start(lines: tuple[str, ...], line: int) -> int:
+    """First line of the decorators right above the definition on `line` (1-based), such as `@router.get("/{id}")`
+    or one written over several lines; `line` itself when there are none. The graph gives the line of `def` itself."""
+    if not 0 < line <= len(lines):
+        return line
+    first = lines[line - 1]
+    indent = len(first) - len(first.lstrip())
+    top = line
+    for i in range(line - 1, max(line - 30, 0), -1):
+        text = lines[i - 1]
+        deep = len(text) - len(text.lstrip())
+        if not text.strip():
+            break
+        if text.lstrip().startswith("@") and deep == indent:
+            if sum(_depth(t) for t in lines[i - 1:top - 1]):
+                break
+            top = i
+        elif deep <= indent and not text.lstrip().startswith((")", "]", "}")):
+            break   # code above the definition, not the inside of a decorator
+    return top
+
+
 def _source_lines(rid: str, n: dict) -> tuple[str, ...]:
     if not n.get("path"):
         return ()
@@ -160,10 +182,16 @@ def snippet(rid: str, n: dict, max_lines: int = 80) -> dict | None:
         return None
     lines = _lines(str(p), p.stat().st_mtime)
     if n["level"] == 0:
-        start = n.get("line") or 1
+        line = n.get("line") or 1
+        start = _decorated_start(lines, line)
         # the stored end line is where the next symbol starts, so a class would stop before its own methods
-        known = (n.get("end_line") or 0) > start and n.get("kind") != "class"
-        last = n["end_line"] if known else _block_end(lines, start)
+        known = (n.get("end_line") or 0) > line and n.get("kind") != "class"
+        last = n["end_line"] if known else _block_end(lines, line)
+        if known and (nxt := _decorated_start(lines, last + 1)) <= last:
+            # the next symbol's decorators are its own, and so are the blank lines before them
+            last = nxt - 1
+            while last > line and not lines[last - 1].strip():
+                last -= 1
         end = min(last, start + max_lines - 1, len(lines))
         whole = last <= end
     else:
