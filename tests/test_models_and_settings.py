@@ -178,6 +178,61 @@ def test_an_ollama_model_named_without_a_tag_is_found(env, monkeypatch):
     assert llm.pick_chat_model() == "qwen2.5-coder:latest"
 
 
+class FakeOllama(BaseHTTPRequestHandler):
+    lines: list = []   # what a streamed /api/chat sends, one JSON object per line
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        if body.get("stream"):
+            data = "".join(json.dumps(line) + "\n" for line in FakeOllama.lines).encode()
+        else:   # the one-token check for whether thinking can be turned off
+            data = json.dumps({"message": {"role": "assistant", "content": "o"}, "done": True}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/x-ndjson")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def test_an_ollama_failure_in_the_middle_of_an_answer_is_reported(env, monkeypatch):
+    """Once Ollama has started streaming it can no longer change the status code, so a failure after that (the model
+    ran out of memory, its runner stopped) comes as a line of its own, {"error": "..."}. Skipping that line left Ask
+    with a cut-off or empty answer and no sign that anything had gone wrong."""
+    _, llm, _ = env
+    from repo_atlas import config, retrieve
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeOllama)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(config, "OLLAMA_URL", f"http://127.0.0.1:{server.server_address[1]}")
+    monkeypatch.setattr(llm, "models", lambda refresh=False: ["llama3:8b"])
+    monkeypatch.setattr(llm, "_think", {})
+    msgs = [{"role": "user", "content": "How does login work?"}]
+    try:
+        FakeOllama.lines = [{"message": {"content": "Login is "}, "done": False},
+                            {"message": {"content": "in auth.py [1]."}, "done": True}]
+        assert "".join(llm.chat_stream(msgs)) == "Login is in auth.py [1]."
+
+        FakeOllama.lines = [{"message": {"content": "Login is "}, "done": False},
+                            {"error": "model runner has unexpectedly stopped"}]
+        got = []
+        with pytest.raises(RuntimeError, match="model runner has unexpectedly stopped"):
+            for piece in llm.chat_stream(msgs):
+                got.append(piece)
+        assert got == ["Login is "]
+
+        # what Ask sends the screen: the text so far, then an error it shows, then done
+        monkeypatch.setattr(retrieve, "gather", lambda *a, **kw: [])
+        monkeypatch.setattr(retrieve, "code_words", lambda question: "")
+        monkeypatch.setattr(retrieve, "repo_map", lambda rid: "")
+        events = list(retrieve.ask("o__r", "How does login work?"))
+        assert [e["type"] for e in events] == ["sources", "delta", "error", "done"]
+        assert "model runner has unexpectedly stopped" in events[2]["message"]
+    finally:
+        server.shutdown()
+
+
 def test_ollama_host_is_read_the_way_ollama_reads_it(tmp_path):
     """OLLAMA_HOST=0.0.0.0 is how Ollama is told to listen on every address. Ollama reads a bare host as http on
     port 11434; read as a URL it meant port 80 on 0.0.0.0, and Ollama looked unreachable."""

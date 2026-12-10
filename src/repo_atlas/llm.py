@@ -240,6 +240,10 @@ def chat_stream(messages: list[dict], *, temperature: float = 0.2, effort: str |
             if not line:
                 continue
             part = json.loads(line)
+            if part.get("error"):
+                # a failure after the answer has started (out of memory, the model's runner stopped) comes on a line
+                # of its own, because the 200 status has already been sent
+                raise RuntimeError(f"Ollama: {part['error']}")
             text = (part.get("message") or {}).get("content")
             if text:
                 yield text
