@@ -18,10 +18,12 @@ EXT_TEXT = {
 
 
 def _readme(rid: str) -> str:
-    src = config.repo_paths(rid)[0]
+    """The top of the repository's README. One that is a symlink to a file outside the clone is skipped, as in
+    query.snippet: its text goes to the model, and the link could point at the settings file or a private key."""
+    src = config.repo_paths(rid)[0].resolve()
     for name in ("README.md", "README.rst", "README.txt", "README"):
-        p = src / name
-        if p.is_file():
+        p = (src / name).resolve()
+        if src in p.parents and p.is_file():
             return p.read_text(errors="replace")[:1500]
     return ""
 

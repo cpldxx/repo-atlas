@@ -176,6 +176,27 @@ def test_code_of_a_decorated_function_starts_at_its_own_decorator(tmp_path, monk
     assert last["text"].splitlines()[:2] == ['@router.delete("/{id}")', "@requires_admin"]
 
 
+def test_a_readme_that_links_outside_the_clone_is_not_read(tmp_path, monkeypatch):
+    """git checks a symlink out as a symlink, so a repository can ship README.md -> ../../../config.json, which from
+    the clone's folder is the settings file holding the API key. The README's text goes to the model, so it must
+    come from the clone, as the code shown and searched already does."""
+    from repo_atlas import config, describe
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    src = tmp_path / "repos" / "o__r" / "src"
+    (src / "docs").mkdir(parents=True)
+    (tmp_path / "config.json").write_text('{"anthropic_api_key": "sk-ant-secret"}')
+    (src / "README.md").symlink_to("../../../config.json")
+    assert describe._readme("o__r") == ""
+    (src / "README.md").unlink()
+    (src / "README.md").symlink_to(tmp_path / "config.json")   # written as an absolute path, too
+    (src / "README.rst").write_text("Real readme.")
+    assert describe._readme("o__r") == "Real readme."           # skipped, and the next README is used
+    (src / "README.md").unlink()
+    (src / "docs" / "intro.md").write_text("# Intro")
+    (src / "README.md").symlink_to("docs/intro.md")             # a link that stays inside the clone still works
+    assert describe._readme("o__r") == "# Intro"
+
+
 def test_api_on_a_stored_graph(built, tmp_path, monkeypatch):
     from repo_atlas import config, llm, store
     monkeypatch.setattr(config, "DATA", tmp_path)
