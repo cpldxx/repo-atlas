@@ -279,6 +279,10 @@ def build(graph: dict) -> dict:
         else:
             tmin, tmax = 1, 3
         for it in split_components(mods, tmin, tmax):
+            if aid == "a:app:*" and it["dir"] == "." and it["kind"] == "tree":
+                # Too few files to split: the merged folders stay one group. Name it as a bucket,
+                # because "c:." is the id of the root files' own component.
+                it["kind"] = "bucket"
             prefix = "c:" if role == "app" else f"c:{role}:"
             cid = prefix + it["dir"] + ("/*" if it["kind"] == "bucket" else "")
             folders = {m.split("/")[len(it["dir"].split("/")) if it["dir"] != "." else 0] for m in it["members"] if m != it["dir"]}

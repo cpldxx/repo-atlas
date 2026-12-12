@@ -103,6 +103,20 @@ def test_split_components_breaks_up_a_dominant_folder():
     assert len(layering.split_components(many, 2, 8)) <= 14
 
 
+def test_root_files_keep_their_own_component_when_small_folders_are_merged():
+    # Seven top-level parts (six folders and the root) is one more than the map shows, so the two
+    # smallest folders are merged into "other folders". Both that area and "root files" sit at ".".
+    paths = ["main.py", "setup.py", "conf.py", "g/one.py", "h/one.py"]
+    paths += [f"{d}/{name}.py" for d in "bcde" for name in ("one", "two", "three")]
+    nodes = by_id(layering.build({"nodes": [file_node(f"n{i}", p) for i, p in enumerate(paths)], "links": []}))
+    areas = [n for n in nodes.values() if n["level"] == 4 and n["kind"] == "area"]
+    assert all(n["children"] > 0 for n in areas), [n["label"] for n in areas if not n["children"]]
+    assert nodes["m:."]["anc"][4] == "a:app:."
+    assert {nodes["m:g"]["anc"][4], nodes["m:h"]["anc"][4]} == {"a:app:*"}
+    other = [n for n in nodes.values() if n["parent"] == "a:app:*"]
+    assert [n["label"] for n in other] == ["… (2 folders)"]
+
+
 def test_code_of_a_function_without_an_end_line_stops_at_the_next_one():
     from repo_atlas import query
     src = ("def first(a):", "    if a:", "        return 1", "", "    return 2", "", "def second():", "    pass",
