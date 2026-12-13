@@ -459,3 +459,28 @@ def test_command_line_ask_does_not_call_the_model_for_a_repository_it_cannot_ans
 
     assert cli.main(["ask", "o__q", "Where is the password checked?"]) == 0
     assert calls == ["chat", "stream"]
+
+
+def test_a_read_cut_off_by_stopping_the_app_can_be_retried_after_a_restart(built, tmp_path, monkeypatch):
+    from repo_atlas import config, store
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "atlas.db")
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    monkeypatch.setattr(ingest, "_jobs", {})
+    store.init()
+    # what a stopped app leaves behind: the row still says "working", and no thread is reading it any more
+    store.upsert_repo("o__cut", url="https://github.com/o/cut", owner="o", name="cut", status="working", stage="graph")
+    store.upsert_repo("o__ok", url="https://github.com/o/ok", owner="o", name="ok", status="ready", stage="done")
+    store.replace_graph("o__ok", built["nodes"], built["edges"])
+    store.upsert_repo("o__bad", url="https://github.com/o/bad", owner="o", name="bad", status="error", stage="clone",
+                      error="could not resolve host")
+
+    assert ingest.recover() == 1
+    cut = store.repo("o__cut")
+    # an error is the state the home screen offers Retry and Delete for; "working" only shows progress
+    assert cut["status"] == "error" and "Retry" in cut["error"]
+    assert "not found" not in cut["error"]   # the screen reads those words as "no such repository"
+    assert cut["stage"] == "graph" and cut["url"] == "https://github.com/o/cut"
+    assert store.repo("o__ok")["status"] == "ready" and store.count_at("o__ok", 1)
+    assert store.repo("o__bad")["error"] == "could not resolve host"
+    assert ingest.recover() == 0   # nothing left to mark

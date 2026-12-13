@@ -22,6 +22,7 @@ GITHUB = re.compile(
 SHORT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+)$")
 _jobs: dict[str, threading.Thread] = {}
 _lock = threading.Lock()
+INTERRUPTED = "the app was stopped before it finished. Press Retry to read it again."
 
 
 def parse_url(url: str) -> tuple[str, str]:
@@ -149,6 +150,21 @@ def start(url: str, *, refresh: bool = False, lang: str | None = None) -> str:
         _jobs[rid] = t
         t.start()
     return rid
+
+
+def recover() -> int:
+    """Called once when the app starts. A read that was running when the app was last stopped left its repository
+    marked as working, and nothing is reading it any more: the home screen would show its progress forever, with no
+    way to retry or delete it. Such a repository becomes an error that can be retried. Returns how many there were."""
+    store.init()
+    found = 0
+    with _lock:
+        for r in store.repos():
+            t = _jobs.get(r["id"])
+            if r["status"] == "working" and not (t and t.is_alive()):
+                store.upsert_repo(r["id"], status="error", error=INTERRUPTED)
+                found += 1
+    return found
 
 
 def forget(rid: str) -> bool:

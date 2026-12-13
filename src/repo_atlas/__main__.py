@@ -61,7 +61,9 @@ def serve(port: int | None, open_browser: bool) -> int:
                     time.sleep(0.1)
             webbrowser.open(url)
         threading.Thread(target=opener, daemon=True).start()
+    from . import ingest
     from .api import app
+    ingest.recover()   # reads cut off when the app was last stopped
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
     return 0
 
