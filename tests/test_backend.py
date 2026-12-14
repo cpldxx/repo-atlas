@@ -64,6 +64,19 @@ def test_parse_url_rejects_everything_else(bad):
         ingest.parse_url(bad)
 
 
+@pytest.mark.parametrize("short", ["pallets/flask.git", "pallets/flask/", "pallets/flask.git/"])
+def test_parse_url_reads_the_short_form_like_the_full_url(short):
+    # "pallets/flask.git" used to become a second repository named "flask.git", whose clone then failed
+    assert ingest.parse_url(short) == ("pallets", "flask")
+    assert ingest.repo_id(*ingest.parse_url(short)) == "pallets__flask"
+
+
+@pytest.mark.parametrize("bad", ["pallets/.git", "https://github.com/pallets/.git", "pallets/.git/"])
+def test_parse_url_rejects_a_name_that_is_only_the_git_suffix(bad):
+    with pytest.raises(ValueError):
+        ingest.parse_url(bad)
+
+
 def test_levels_and_containment(built):
     n = by_id(built)
     assert built["stats"]["levels"] == {"0": 7, "1": 9, "2": 4, "3": 4, "4": 3}

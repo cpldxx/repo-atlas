@@ -19,20 +19,22 @@ from . import config, describe, layering, retrieve, store
 
 GITHUB = re.compile(
     r"^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#].*)?$")
-SHORT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+)$")
+# owner/repo, read like the end of the full URL: "owner/repo.git" and "owner/repo/" are the same repository
+SHORT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 _jobs: dict[str, threading.Thread] = {}
 _lock = threading.Lock()
 INTERRUPTED = "the app was stopped before it finished. Press Retry to read it again."
 
 
 def parse_url(url: str) -> tuple[str, str]:
-    """Accept https://github.com/owner/repo (with or without extra path, ?query or #fragment) or owner/repo."""
+    """Accept https://github.com/owner/repo (with or without extra path, ?query or #fragment) or owner/repo.
+    A trailing ".git" is never part of the name: GitHub does not allow repository names that end in it."""
     url = (url or "").strip()
     m = GITHUB.match(url) or SHORT.match(url)
     if not m:
         raise ValueError("not a GitHub repository URL")
     owner, name = m.group(1), m.group(2)
-    if name in (".", "..") or owner in (".", ".."):
+    if name in (".", "..", ".git") or owner in (".", ".."):
         raise ValueError("not a GitHub repository URL")
     return owner, name
 
