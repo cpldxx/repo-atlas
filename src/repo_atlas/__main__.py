@@ -95,7 +95,12 @@ def main(argv: list[str] | None = None) -> int:
     store.init()
     if args.cmd == "ingest":
         t = time.time()
-        rid = ingest.ingest(args.url, refresh=args.refresh, with_model=not args.no_model, lang=args.lang)
+        try:
+            rid = ingest.ingest(args.url, refresh=args.refresh, with_model=not args.no_model, lang=args.lang)
+        except Exception as e:
+            # a mistyped address or a repository git cannot download is the usual case: say so, without a traceback
+            print(f"Could not read {args.url}: {e}", file=sys.stderr)
+            return 1
         r = store.repo(rid)
         print(f"{rid}: {r['status']} in {time.time() - t:.1f}s  commit {r['commit_sha'][:10]}")
         print("levels", r["stats"].get("levels"), "described", r["stats"].get("described"), "indexed", r["stats"].get("indexed"))

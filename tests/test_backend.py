@@ -474,6 +474,27 @@ def test_command_line_ask_does_not_call_the_model_for_a_repository_it_cannot_ans
     assert calls == ["chat", "stream"]
 
 
+def test_command_line_ingest_says_what_went_wrong_instead_of_a_traceback(tmp_path, monkeypatch, capsys):
+    from repo_atlas import __main__ as cli
+    from repo_atlas import config, store
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "atlas.db")
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    monkeypatch.setattr(config, "SETTINGS_PATH", tmp_path / "config.json")
+
+    assert cli.main(["ingest", "not a url"]) == 1   # something that is not a repository address
+    assert "not a GitHub repository URL" in capsys.readouterr().err
+    assert store.repos() == []
+
+    def no_such_repository(owner, name, dest):
+        raise RuntimeError("fatal: repository 'https://github.com/o/typo.git/' not found")
+    monkeypatch.setattr(ingest, "clone", no_such_repository)
+    assert cli.main(["ingest", "o/typo"]) == 1      # a mistyped name: git cannot download it
+    err = capsys.readouterr().err
+    assert "o/typo" in err and "not found" in err
+    assert store.repo("o__typo")["status"] == "error"   # and the app shows the same reason
+
+
 def test_a_read_cut_off_by_stopping_the_app_can_be_retried_after_a_restart(built, tmp_path, monkeypatch):
     from repo_atlas import config, store
     monkeypatch.setattr(config, "DATA", tmp_path)
