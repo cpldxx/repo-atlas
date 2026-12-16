@@ -20,7 +20,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "models", lambda refresh=False: [])
     store.init()
     from repo_atlas.api import app
-    return TestClient(app), llm, tmp_path
+    return TestClient(app, base_url="http://127.0.0.1:47821"), llm, tmp_path
 
 
 def test_other_sites_and_rebinding_hosts_are_refused(env):
@@ -30,6 +30,8 @@ def test_other_sites_and_rebinding_hosts_are_refused(env):
     assert c.post("/api/repos", json={"url": "a/b"}, headers={"origin": "https://evil.example"}).status_code == 403
     assert c.put("/api/settings", json={"provider": "none"}, headers={"origin": "http://localhost.evil.example"}).status_code == 403
     assert c.get("/api/health", headers={"host": "attacker.example:47821"}).status_code == 403
+    # the test client's default host name goes through DNS like any other, so a rebinding page can be served under it
+    assert c.get("/api/health", headers={"host": "testserver"}).status_code == 403
 
 
 def test_opaque_origin_pages_are_refused(env, monkeypatch):

@@ -241,7 +241,7 @@ def test_api_on_a_stored_graph(built, tmp_path, monkeypatch):
 
     from fastapi.testclient import TestClient
     from repo_atlas.api import app
-    c = TestClient(app)
+    c = TestClient(app, base_url="http://127.0.0.1:47821")
     assert c.get("/api/health").json()["ok"] is True
     page = c.get("/")   # the page's files are always checked for a newer version (old package timestamps)
     assert page.status_code == 200 and page.headers["cache-control"] == "no-cache"
@@ -355,7 +355,7 @@ def test_reading_a_repository_again_keeps_it_when_the_commit_is_unchanged(tmp_pa
     monkeypatch.setattr(ingest, "run_graphify", lambda src, out: built.append(1) or GRAPH)
     from fastapi.testclient import TestClient
     from repo_atlas.api import app
-    c = TestClient(app)
+    c = TestClient(app, base_url="http://127.0.0.1:47821")
 
     def read(**kw):   # the way the screens do it: queued in the background
         r = c.post("/api/repos", json={"url": "https://github.com/o/k", **kw})
@@ -427,7 +427,7 @@ def test_a_repository_is_not_deleted_while_it_is_being_read(tmp_path, monkeypatc
     monkeypatch.setattr(ingest, "run_graphify", lambda src, out: GRAPH)
     from fastapi.testclient import TestClient
     from repo_atlas.api import app
-    c = TestClient(app)
+    c = TestClient(app, base_url="http://127.0.0.1:47821")
 
     assert c.post("/api/repos", json={"url": "https://github.com/o/d"}).status_code == 202
     assert cloning.wait(timeout=30)

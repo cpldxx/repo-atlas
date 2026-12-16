@@ -13,7 +13,7 @@ from . import __version__, config, describe, ingest, llm, query, retrieve, store
 app = FastAPI(title="Repo Atlas", version=__version__)
 store.init()
 
-LOCAL_HOST = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\]|testserver)(:\d+)?$")
+LOCAL_HOST = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 
 
