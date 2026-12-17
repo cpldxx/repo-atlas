@@ -120,14 +120,17 @@ def top_level(rid: str, n: dict, max_lines: int = 60) -> str:
     which no symbol in the graph covers but which often answer "where is X set up"."""
     out: list[str] = []
     inside = False
+    quote = None   # the triple quote still open, so a string written from column 0 isn't read as a statement
     for line in _source_lines(rid, n):
+        in_string, quote = quote, _open_string(line, quote)
         if not line.strip():
             continue
-        if line[0] not in " \t)]}":
+        if line[0] not in " \t)]}" and not in_string:
             first = line.split("(")[0].split()   # empty for a line that opens with "(", like `(async () => {`
             word = first[0] if first else ""
             inside = word in ("def", "async", "class", "function", "export") and ("def " in line or "class " in line or "function " in line)
-            if not inside and not line.startswith("@"):
+            inside = inside or line.startswith("@")   # a decorator's arguments, too, belong to what it decorates
+            if not inside:
                 out.append(line)
         elif not inside and out:
             out.append(line)   # the rest of a statement that spans lines
@@ -151,8 +154,10 @@ def constants_used(rid: str, n: dict, code: str, limit: int = 6) -> list[str]:
     found: list[str] = []
     names: set[str] = set()
     lines = _source_lines(rid, n)
+    quote = None
     for i, line in enumerate(lines):
-        if not line or line[0] in " \t" or line.lstrip().startswith(("def ", "class ", "import ", "from ", "#", "//")):
+        in_string, quote = quote, _open_string(line, quote)
+        if in_string or not line or line[0] in " \t" or line.lstrip().startswith(("def ", "class ", "import ", "from ", "#", "//")):
             continue
         m = _CONST.match(line.rstrip())
         if not m or m.group(1) in names or not re.search(r"\b" + re.escape(m.group(1)) + r"\b", code):

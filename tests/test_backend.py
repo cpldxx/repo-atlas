@@ -169,6 +169,22 @@ def test_top_level_code_and_constants_survive_odd_lines(monkeypatch):
     assert query.constants_used("r", {"path": "a.js"}, "re.match(PATTERN) and LIMIT") == ['PATTERN = r"[("', "LIMIT = 3"]
 
 
+def test_top_level_code_leaves_out_what_is_inside_functions(monkeypatch):
+    """Help texts and file templates are often written from column 0 inside a function, and a decorator's arguments
+    can span lines. None of that is a statement of the file itself, and the function code after it is not either."""
+    from repo_atlas import query
+    src = ('"""Command line tool.', "", "Run it with no arguments.", '"""', "import sys", "",
+           "def usage():", '    print("""Usage: tool [options]', "", "  -h  help", '""")', "    sys.exit(2)", "",
+           "def write_defaults(path):", '    path.write_text("""', "TIMEOUT = 30", '""")', "    return path", "",
+           "@app.get(", '    "/items",', ")", "def items():", "    return []", "",
+           "TIMEOUT = 10", "app.include_router(r)")
+    monkeypatch.setattr(query, "_source_lines", lambda rid, n: src)
+    assert query.top_level("r", {"path": "cli.py"}).splitlines() == [
+        '"""Command line tool.', "Run it with no arguments.", '"""', "import sys", "TIMEOUT = 10", "app.include_router(r)"]
+    # the value written into the template is not the file's own constant
+    assert query.constants_used("r", {"path": "cli.py"}, "get(url, timeout=TIMEOUT)") == ["TIMEOUT = 10"]
+
+
 def test_class_code_runs_through_its_methods(tmp_path, monkeypatch):
     from repo_atlas import config, query
     monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
