@@ -386,6 +386,67 @@ def test_reading_a_repository_again_keeps_it_when_the_commit_is_unchanged(tmp_pa
     assert read(lang="ko") == 3        # so does asking for names in another language
 
 
+def test_reading_a_repository_again_adds_what_a_model_connected_since_can_write(tmp_path, monkeypatch):
+    """A model is optional, so a repository is often read before one is connected. Pasting its URL again once one is
+    connected must write its names, descriptions and embeddings, even on an unchanged commit, and nothing more."""
+    import json
+    import re
+    from repo_atlas import config, llm, retrieve, store
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "atlas.db")
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    monkeypatch.setattr(config, "SETTINGS_PATH", tmp_path / "config.json")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(retrieve, "_cache", {})
+    monkeypatch.setattr(config, "DEFAULT_LANG", "en")
+    monkeypatch.setattr(config, "EMBED_MODEL", "nomic-embed-text-v2-moe")
+    monkeypatch.setattr(llm, "models", lambda refresh=False: [])
+    monkeypatch.setattr(ingest, "clone", lambda owner, name, dest: "abc")
+    built, asked, embedded = [], [], []
+    monkeypatch.setattr(ingest, "run_graphify", lambda src, out: built.append(1) or GRAPH)
+
+    def chat(messages, **kw):
+        asked.append(1)
+        keys = re.findall(r"^\[(p\d+)\]", messages[-1]["content"], re.M)
+        return json.dumps({k: {"title": f"Part {k}", "summary": "What this part does."} for k in keys})
+
+    def embed(texts):   # like llm.embed: nothing without an embedding model
+        if not llm.embed_model():
+            return None
+        embedded.extend(texts)
+        return [[1.0, 0.0, 0.0, 0.0]] * len(texts)
+    monkeypatch.setattr(llm, "chat", chat)
+    monkeypatch.setattr(llm, "embed", embed)
+    from fastapi.testclient import TestClient
+    from repo_atlas.api import app
+    c = TestClient(app, base_url="http://127.0.0.1:47821")
+
+    def read():   # the way the screens do it: queued in the background
+        assert c.post("/api/repos", json={"url": "https://github.com/o/m"}).status_code == 202
+        ingest._jobs["o__m"].join(timeout=30)
+        r = store.repo("o__m")
+        assert r["status"] == "ready" and r["error"] is None
+        return r["stats"]
+
+    stats = read()
+    assert stats["described"] == 0 and stats["indexed"] == 0 and not asked   # no model yet: folder names, words only
+    assert store.node("o__m", "c:app/auth")["title"] is None
+
+    monkeypatch.setattr(llm, "models", lambda refresh=False: ["qwen2.5-coder:7b", "nomic-embed-text-v2-moe:latest"])
+    ingest.ingest("o/m", with_model=False)   # the command line's --no-model still leaves the model out
+    assert not asked and not embedded
+
+    stats = read()                           # a model is connected now: the same URL again
+    assert stats["described"] > 0 and stats["indexed"] > 0
+    assert store.node("o__m", "c:app/auth")["title"].startswith("Part ")
+    assert any("Part " in t for t in embedded)   # embedded after naming, so search finds the new names too
+    assert len(built) == 1                       # the commit is unchanged: the code was not parsed again
+
+    calls = (len(asked), len(embedded))
+    read()                                   # once they are written, nothing is asked or embedded again
+    assert (len(asked), len(embedded)) == calls and len(built) == 1
+
+
 def test_reading_a_repository_in_another_language_drops_the_old_names_and_descriptions(tmp_path, monkeypatch):
     from repo_atlas import config, describe, llm, retrieve, store
     monkeypatch.setattr(config, "DATA", tmp_path)

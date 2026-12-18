@@ -1,8 +1,9 @@
 """GitHub URL -> shallow clone -> Graphify (local AST, no model) -> layers -> SQLite.
 
 A repository is read once. Coming back to it keeps the stored graph while the
-commit and the language are unchanged; `refresh` rebuilds anyway, and Graphify's
-own cache re-parses only the files that changed.
+commit and the language are unchanged (adding only what a model connected since
+can write); `refresh` rebuilds anyway, and Graphify's own cache re-parses only
+the files that changed.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import config, describe, layering, retrieve, store
+from . import config, describe, layering, llm, retrieve, store
 
 GITHUB = re.compile(
     r"^(?:https?://)?(?:www\.)?github\.com/([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:[/?#].*)?$")
@@ -84,6 +85,20 @@ def paths(rid: str) -> tuple[Path, Path]:
     return config.repo_paths(rid)
 
 
+def _fill_in(rid: str, stats: dict, lang: str) -> None:
+    """On a commit that is already read, write only what a model connected since then can add: names and
+    descriptions, and the embeddings for search by meaning. The model is optional, so a repository is often read
+    before one is connected; what was already written is not asked for again."""
+    named = False
+    if not stats.get("described") and llm.pick_chat_model():
+        store.upsert_repo(rid, stage="describe")
+        stats["described"] = describe.describe_repo(rid, lang=lang)
+        named = stats["described"] > 0
+    if (named or not stats.get("indexed")) and llm.embed_model():   # the embeddings include the names
+        store.upsert_repo(rid, stage="index", stats=stats)
+        stats["indexed"] = retrieve.build_index(rid)
+
+
 def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: str | None = None,
            prev: dict | None = None) -> str:
     """Run the whole pipeline in the calling thread. Returns the repo id.
@@ -102,7 +117,10 @@ def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: st
         src, out = paths(rid)
         sha = clone(owner, name, src)
         if prev and prev["status"] == "ready" and prev["commit_sha"] == sha and prev["lang"] == lang and not refresh:
-            store.upsert_repo(rid, status="ready", stage="done")
+            stats = dict(prev["stats"] or {})
+            if with_model:
+                _fill_in(rid, stats, lang)
+            store.upsert_repo(rid, status="ready", stage="done", stats=stats)
             return rid
 
         store.upsert_repo(rid, stage="graph", commit_sha=sha)
