@@ -73,6 +73,25 @@ def test_environment_key_wins_and_is_not_saved(env, monkeypatch):
     assert not (tmp / "config.json").exists()
 
 
+@pytest.mark.parametrize("text", ["null", "[]", '"auto"', '{"ollama_model": 7, "ollama_url": ["x"], "anthropic_api_key": 1, '
+                                  '"anthropic_model": {}, "provider": 3}'])
+def test_a_settings_file_edited_into_the_wrong_shape_does_not_stop_the_app(env, monkeypatch, text):
+    """config.json may be edited by hand. Valid JSON that is not an object of strings (an emptied file saved as
+    null, a number where a model name goes) used to raise on every request, the home screen's health check included."""
+    c, llm, tmp = env
+    (tmp / "config.json").write_text(text)
+    assert llm.settings() == llm.DEFAULTS
+    monkeypatch.setattr(llm, "models", lambda refresh=False: ["qwen2.5-coder:7b"])
+    assert llm.pick_chat_model() == "qwen2.5-coder:7b"
+    st = c.get("/api/health")
+    assert st.status_code == 200 and st.json()["model"]["anthropic"]["key"] is False
+    # what is written correctly in the same file is still used, and saving from the Settings screen repairs the rest
+    (tmp / "config.json").write_text('{"provider": "none", "ollama_model": 7}')
+    assert llm.settings()["provider"] == "none" and llm.settings()["ollama_model"] == ""
+    assert c.put("/api/settings", json={"provider": "ollama"}).status_code == 200
+    assert json.loads((tmp / "config.json").read_text()) == {**llm.DEFAULTS, "provider": "ollama"}
+
+
 class FakeClaude(BaseHTTPRequestHandler):
     seen: list = []
 

@@ -32,9 +32,13 @@ _think: dict[str, bool] = {}   # Ollama model -> whether it accepts "think": fal
 def settings() -> dict:
     s = dict(DEFAULTS)
     try:
-        s.update({k: v for k, v in json.loads(config.SETTINGS_PATH.read_text()).items() if k in DEFAULTS})
+        saved = json.loads(config.SETTINGS_PATH.read_text())
     except (OSError, ValueError):
-        pass
+        saved = None
+    # The file may be edited by hand: anything that is not a setting written as text is left at its default, so a
+    # file saved as `null` or a number where a model name goes cannot stop the app.
+    if isinstance(saved, dict):
+        s.update({k: v for k, v in saved.items() if k in DEFAULTS and isinstance(v, str)})
     if s["provider"] not in PROVIDERS:
         s["provider"] = "auto"
     return s
