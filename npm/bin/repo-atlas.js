@@ -13,8 +13,10 @@ const WIN = process.platform === "win32";
 const UV = WIN ? "uv.exe" : "uv";
 // The app ships inside this package as a Python wheel (vendor/), so nothing else is fetched by name.
 // REPO_ATLAS_FROM lets you run another build instead (a wheel path or a directory).
+// Without either (a checkout of the repository that was never packed) there is nothing to run: the app is not
+// published to the Python package index, so asking uv for it by name would run whatever someone else puts there.
 const BUNDLED = path.join(__dirname, "..", "vendor", `repo_atlas-${pkg.version}-py3-none-any.whl`);
-const FROM = process.env.REPO_ATLAS_FROM || (fs.existsSync(BUNDLED) ? BUNDLED : `${pkg.config.pythonPackage}==${pkg.version}`);
+const FROM = process.env.REPO_ATLAS_FROM || (fs.existsSync(BUNDLED) ? BUNDLED : null);
 
 function works(cmd) {
   const r = spawnSync(cmd, ["--version"], { stdio: "ignore" });
@@ -41,6 +43,13 @@ const INSTALL_TEXT = WIN
   : "curl -LsSf https://astral.sh/uv/install.sh | sh";
 
 async function main() {
+  if (!FROM) {
+    console.error(
+      "\nThis copy of the launcher has no app inside it (vendor/ is empty).\n" +
+      "In a checkout of the repository, start the app with:\n\n  uv run repo-atlas\n\n" +
+      "or point the launcher at a build: REPO_ATLAS_FROM=<a wheel or the repository folder>.\n");
+    process.exit(1);
+  }
   let uv = findUv();
   if (!uv) {
     console.log("\nRepo Atlas runs on uv, a small tool that installs Python apps (https://docs.astral.sh/uv/).");
