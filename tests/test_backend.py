@@ -595,3 +595,60 @@ def test_a_read_cut_off_by_stopping_the_app_can_be_retried_after_a_restart(built
     assert store.repo("o__ok")["status"] == "ready" and store.count_at("o__ok", 1)
     assert store.repo("o__bad")["error"] == "could not resolve host"
     assert ingest.recover() == 0   # nothing left to mark
+
+
+def test_a_damaged_clone_is_downloaded_again_instead_of_failing_forever(tmp_path, monkeypatch):
+    """git killed partway (the download timing out, a forced quit, power loss) leaves lock files or half a clone
+    behind. Updating that copy then fails every time, so Retry could never work."""
+    import shutil
+    import subprocess
+
+    def git(*args, cwd):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t", *args], cwd=cwd, check=True, capture_output=True)
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    git("init", "-q", cwd=origin)
+
+    def commit(text):
+        (origin / "a.py").write_text(text)
+        git("add", "a.py", cwd=origin)
+        git("commit", "-qm", text, cwd=origin)
+
+    # a local folder stands in for GitHub, so nothing goes over the network
+    run = subprocess.run
+
+    def local(cmd, *args, **kwargs):
+        cmd = [str(origin) if a == "https://github.com/o/w.git" else a.replace("file.allow=never", "file.allow=always")
+               for a in cmd]
+        return run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr(ingest.subprocess, "run", local)
+    commit("one = 1")
+    # the data folder sits inside another repository, as it does when a home folder is kept in git
+    home = tmp_path / "home"
+    home.mkdir()
+    git("init", "-q", cwd=home)
+    (home / "notes.txt").write_text("committed")
+    git("add", "notes.txt", cwd=home)
+    git("commit", "-qm", "notes", cwd=home)
+    (home / "notes.txt").write_text("not committed yet")
+    dest = home / "repos" / "o__w" / "src"
+    ingest.clone("o", "w", dest)
+
+    commit("two = 2")
+    (dest / ".git" / "index.lock").touch()
+    ingest.clone("o", "w", dest)
+    assert (dest / "a.py").read_text() == "two = 2"
+
+    shutil.rmtree(dest / ".git")
+    (dest / ".git").mkdir()   # a .git that git does not recognise: it would look in the folders above instead
+    ingest.clone("o", "w", dest)
+    assert (dest / "a.py").read_text() == "two = 2"
+    assert (home / "notes.txt").read_text() == "not committed yet"
+
+    origin.rename(tmp_path / "unreachable")   # with no connection, the copy already there is left as it was
+    with pytest.raises(RuntimeError):
+        ingest.clone("o", "w", dest)
+    assert (dest / "a.py").read_text() == "two = 2"
+    assert sorted(p.name for p in dest.parent.iterdir()) == ["src"]

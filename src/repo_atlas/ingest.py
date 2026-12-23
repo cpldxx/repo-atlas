@@ -55,16 +55,29 @@ def _git(*args: str, cwd: Path | None = None, timeout: int = 600) -> str:
 
 
 def clone(owner: str, name: str, dest: Path) -> str:
-    """Shallow-clone (or update) the default branch and return the commit sha. Nothing from the repo is executed."""
+    """Shallow-clone (or update) the default branch and return the commit sha. Nothing from the repo is executed.
+
+    A copy that cannot be updated is downloaded again: git killed partway (a timeout, a forced quit) leaves lock
+    files or half a clone behind, and every later read would fail on them. The old copy is replaced only once the
+    new one is complete, so with no connection it stays as it was."""
     url = f"https://github.com/{owner}/{name}.git"
     if (dest / ".git").exists():
-        _git("fetch", "--depth", "1", "--no-recurse-submodules", "origin", "HEAD", cwd=dest)
-        _git("reset", "--hard", "FETCH_HEAD", cwd=dest)
-    else:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.exists():
-            shutil.rmtree(dest)
-        _git("clone", "--depth", "1", "--single-branch", "--no-recurse-submodules", "--", url, str(dest))
+        # named outright: were this .git broken, git would look in the folders above and reset what it found there
+        own = (f"--git-dir={dest / '.git'}", f"--work-tree={dest}")
+        try:
+            _git(*own, "fetch", "--depth", "1", "--no-recurse-submodules", "origin", "HEAD", cwd=dest)
+            _git(*own, "reset", "--hard", "FETCH_HEAD", cwd=dest)
+            return _git(*own, "rev-parse", "HEAD", cwd=dest)
+        except RuntimeError:
+            pass
+    fresh = dest.with_name(dest.name + ".new")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if fresh.exists():
+        shutil.rmtree(fresh)
+    _git("clone", "--depth", "1", "--single-branch", "--no-recurse-submodules", "--", url, str(fresh))
+    if dest.exists():
+        shutil.rmtree(dest)
+    fresh.rename(dest)
     return _git("rev-parse", "HEAD", cwd=dest)
 
 
