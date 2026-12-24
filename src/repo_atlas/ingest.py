@@ -147,14 +147,17 @@ def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: st
     if not claim:
         raise RuntimeError(BUSY)
     try:
-        _read(rid, owner, name, refresh=refresh, with_model=with_model, lang=lang or config.DEFAULT_LANG, prev=prev)
+        _read(rid, owner, name, refresh=refresh, with_model=with_model, lang=lang, prev=prev)
     finally:
         claim.close()
     return rid
 
 
-def _read(rid: str, owner: str, name: str, *, refresh: bool, with_model: bool, lang: str, prev: dict | None) -> None:
+def _read(rid: str, owner: str, name: str, *, refresh: bool, with_model: bool, lang: str | None, prev: dict | None) -> None:
     prev = prev or store.repo(rid)
+    # With no language asked for, a repository keeps the one it was read in: the screens never name one, and falling
+    # back to the default would rebuild a repository read in Korean and write its names again in English.
+    lang = lang or (prev or {}).get("lang") or config.DEFAULT_LANG
     # `lang` is the language of the stored names and descriptions, so it changes only when they are replaced
     store.upsert_repo(rid, url=f"https://github.com/{owner}/{name}", owner=owner, name=name,
                       status="working", stage="clone", error=None)

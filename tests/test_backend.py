@@ -384,6 +384,9 @@ def test_reading_a_repository_again_keeps_it_when_the_commit_is_unchanged(tmp_pa
     assert read() == 1                 # same commit: the stored map is kept, nothing is parsed or described again
     assert read(refresh=True) == 2     # a refresh rebuilds
     assert read(lang="ko") == 3        # so does asking for names in another language
+    # the screens name no language: the repository keeps the one it was read in, instead of being rebuilt in the default
+    assert read() == 3 and store.repo("o__k")["lang"] == "ko"
+    assert read(refresh=True) == 4 and store.repo("o__k")["lang"] == "ko"
 
 
 def test_reading_a_repository_again_adds_what_a_model_connected_since_can_write(tmp_path, monkeypatch):
