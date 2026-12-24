@@ -652,3 +652,47 @@ def test_a_damaged_clone_is_downloaded_again_instead_of_failing_forever(tmp_path
         ingest.clone("o", "w", dest)
     assert (dest / "a.py").read_text() == "two = 2"
     assert sorted(p.name for p in dest.parent.iterdir()) == ["src"]
+
+
+# another running copy of the app: starts a read and stays in the middle of it until it is stopped
+OTHER_COPY = """
+import sys
+from repo_atlas import ingest
+
+def clone(owner, name, dest):
+    print("reading", flush=True)
+    sys.stdin.read()
+
+ingest.clone = clone
+ingest.ingest("o/busy")
+"""
+
+
+def test_a_read_running_in_another_copy_of_the_app_is_left_alone(tmp_path, monkeypatch):
+    """Starting the app a second time (it takes the next free port), or a command-line ingest, shares the data folder
+    with a copy that may be in the middle of a read. That read must not be called stopped, deleted or started again."""
+    import os
+    import subprocess
+    import sys
+    from repo_atlas import config, ingest, store
+    monkeypatch.setattr(config, "DATA", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "atlas.db")
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    monkeypatch.setattr(ingest, "_jobs", {})
+    monkeypatch.setattr(ingest, "clone", lambda *a: pytest.fail("a second read was started"))
+    other = subprocess.Popen([sys.executable, "-c", OTHER_COPY], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             text=True, env={**os.environ, "ATLAS_DATA": str(tmp_path)})
+    try:
+        assert other.stdout.readline().strip() == "reading"
+        assert ingest.recover() == 0
+        assert ingest.start("o/busy") == "o__busy" and "o__busy" not in ingest._jobs
+        with pytest.raises(RuntimeError, match="already being read"):
+            ingest.ingest("o/busy")
+        assert ingest.forget("o__busy") is False
+        row = store.repo("o__busy")
+        assert (row["status"], row["stage"], row["error"]) == ("working", "clone", None)
+    finally:
+        other.kill()
+        other.wait(timeout=30)
+    assert ingest.recover() == 1     # that copy is gone now, so the read really was cut off
+    assert store.repo("o__busy")["status"] == "error"

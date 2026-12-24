@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -25,6 +26,7 @@ SHORT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+?)(?:\.git)?/
 _jobs: dict[str, threading.Thread] = {}
 _lock = threading.Lock()
 INTERRUPTED = "the app was stopped before it finished. Press Retry to read it again."
+BUSY = "it is already being read by another running copy of Repo Atlas. Wait for that read to finish."
 
 
 def parse_url(url: str) -> tuple[str, str]:
@@ -42,6 +44,25 @@ def parse_url(url: str) -> tuple[str, str]:
 
 def repo_id(owner: str, name: str) -> str:
     return f"{owner}__{name}".lower()
+
+
+def _claim(rid: str) -> sqlite3.Connection | None:
+    """Hold a repository while it is read or deleted, against other processes too: the app can be running twice, or
+    next to a command-line ingest, on the same data folder. Returns None when it is already held; close() lets it go.
+
+    The hold is an SQLite write lock on a file of its own, which works on every platform and is dropped by the system
+    when a process dies, so a stopped app never leaves a repository stuck."""
+    folder = config.DATA / "locks"
+    folder.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(folder / f"{rid}.lock", timeout=0, check_same_thread=False)
+    try:
+        conn.execute("BEGIN EXCLUSIVE")
+    except sqlite3.OperationalError as e:
+        conn.close()
+        if "locked" in str(e):
+            return None
+        raise
+    return conn
 
 
 def _git(*args: str, cwd: Path | None = None, timeout: int = 600) -> str:
@@ -113,15 +134,26 @@ def _fill_in(rid: str, stats: dict, lang: str) -> None:
 
 
 def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: str | None = None,
-           prev: dict | None = None) -> str:
+           prev: dict | None = None, claim: sqlite3.Connection | None = None) -> str:
     """Run the whole pipeline in the calling thread. Returns the repo id.
 
-    `prev` is the repository's row as it was before start() queued this read and marked it as working.
+    `prev` is the repository's row as it was before start() queued this read and marked it as working, and `claim`
+    the hold start() already has on it.
     """
     owner, name = parse_url(url)
     rid = repo_id(owner, name)
     store.init()
-    lang = lang or config.DEFAULT_LANG
+    claim = claim or _claim(rid)
+    if not claim:
+        raise RuntimeError(BUSY)
+    try:
+        _read(rid, owner, name, refresh=refresh, with_model=with_model, lang=lang or config.DEFAULT_LANG, prev=prev)
+    finally:
+        claim.close()
+    return rid
+
+
+def _read(rid: str, owner: str, name: str, *, refresh: bool, with_model: bool, lang: str, prev: dict | None) -> None:
     prev = prev or store.repo(rid)
     # `lang` is the language of the stored names and descriptions, so it changes only when they are replaced
     store.upsert_repo(rid, url=f"https://github.com/{owner}/{name}", owner=owner, name=name,
@@ -134,7 +166,7 @@ def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: st
             if with_model:
                 _fill_in(rid, stats, lang)
             store.upsert_repo(rid, status="ready", stage="done", stats=stats)
-            return rid
+            return
 
         store.upsert_repo(rid, stage="graph", commit_sha=sha)
         graph = run_graphify(src, out)
@@ -157,7 +189,6 @@ def ingest(url: str, *, refresh: bool = False, with_model: bool = True, lang: st
     except Exception as e:  # the job must always end in a visible state
         store.upsert_repo(rid, status="error", error=str(e)[:500])
         raise
-    return rid
 
 
 def start(url: str, *, refresh: bool = False, lang: str | None = None) -> str:
@@ -169,13 +200,17 @@ def start(url: str, *, refresh: bool = False, lang: str | None = None) -> str:
         t = _jobs.get(rid)
         if t and t.is_alive():
             return rid
+        claim = _claim(rid)
+        if not claim:   # another copy of the app is reading it: its progress is what the screens should show
+            store.upsert_repo(rid, url=f"https://github.com/{owner}/{name}", owner=owner, name=name)
+            return rid
         prev = store.repo(rid)   # read before it is marked as working, so ingest can still see it was ready
         store.upsert_repo(rid, url=f"https://github.com/{owner}/{name}", owner=owner, name=name,
                           status="working", stage="queued", error=None)
 
         def work():
             try:
-                ingest(url, refresh=refresh, lang=lang, prev=prev)
+                ingest(url, refresh=refresh, lang=lang, prev=prev, claim=claim)
             except Exception:
                 pass  # already recorded on the repo row
 
@@ -194,9 +229,17 @@ def recover() -> int:
     with _lock:
         for r in store.repos():
             t = _jobs.get(r["id"])
-            if r["status"] == "working" and not (t and t.is_alive()):
-                store.upsert_repo(r["id"], status="error", error=INTERRUPTED)
-                found += 1
+            if r["status"] != "working" or (t and t.is_alive()):
+                continue
+            claim = _claim(r["id"])
+            if not claim:
+                continue   # another running copy is reading it
+            try:
+                if store.repo(r["id"])["status"] == "working":   # it may have finished just now
+                    store.upsert_repo(r["id"], status="error", error=INTERRUPTED)
+                    found += 1
+            finally:
+                claim.close()
     return found
 
 
@@ -207,8 +250,14 @@ def forget(rid: str) -> bool:
         t = _jobs.get(rid)
         if t and t.is_alive():
             return False
-        store.delete_repo(rid)
-        target = (config.REPOS / rid).resolve()
-        if target.parent == config.REPOS.resolve() and target.is_dir():
-            shutil.rmtree(target)
+        claim = _claim(rid)
+        if not claim:
+            return False
+        try:
+            store.delete_repo(rid)
+            target = (config.REPOS / rid).resolve()
+            if target.parent == config.REPOS.resolve() and target.is_dir():
+                shutil.rmtree(target)
+        finally:
+            claim.close()
     return True
