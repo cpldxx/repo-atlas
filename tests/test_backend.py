@@ -219,6 +219,31 @@ def test_code_of_a_decorated_function_starts_at_its_own_decorator(tmp_path, monk
     assert last["text"].splitlines()[:2] == ['@router.delete("/{id}")', "@requires_admin"]
 
 
+def test_code_of_a_function_runs_through_the_functions_inside_it(tmp_path, monkeypatch):
+    from repo_atlas import config, query
+    monkeypatch.setattr(config, "REPOS", tmp_path / "repos")
+    src = tmp_path / "repos" / "o__r" / "src"
+    src.mkdir(parents=True)
+
+    def code(path, line, end_line, max_lines=80):
+        return query.snippet("o__r", {"level": 0, "path": path, "line": line, "end_line": end_line, "kind": "function"}, max_lines)
+
+    # a stored end line is where the next symbol starts, so these used to stop at the function defined inside them
+    (src / "app.py").write_text('def create_app():\n    app = App()\n\n    @app.get("/")\n    def index():\n        return 1\n\n'
+                                '    app.start()\n    return app\n\n\ndef after():\n    pass\n')
+    snip = code("app.py", 1, 4)
+    assert (snip["start"], snip["end"], snip["truncated"]) == (1, 9, False)
+    assert snip["text"].splitlines()[-1] == "    return app"
+    short = code("app.py", 1, 4, max_lines=6)
+    assert (short["end"], short["truncated"]) == (6, True)   # code that is left out is said to be left out
+    # a brace on its own line looks like the end of the function: never show less than up to the inner one
+    (src / "app.js").write_text("function outer()\n{\n  let x = 1;\n  function inner() { return x; }\n  return inner();\n}\n")
+    assert code("app.js", 1, 3)["end"] == 3
+    # an indented symbol that comes after the function, not inside it, leaves its end alone
+    (src / "late.py").write_text("def first():\n    return 1\n\nif FAST:\n    def second():\n        return 2\n")
+    assert code("late.py", 1, 4)["end"] == 4
+
+
 def test_a_readme_that_links_outside_the_clone_is_not_read(tmp_path, monkeypatch):
     """git checks a symlink out as a symlink, so a repository can ship README.md -> ../../../config.json, which from
     the clone's folder is the settings file holding the API key. The README's text goes to the model, so it must

@@ -64,6 +64,10 @@ def _open_string(text: str, delim: str | None) -> str | None:
             pos = m.end()
 
 
+def _indent(text: str) -> int:
+    return len(text) - len(text.lstrip())
+
+
 def _block_end(lines: tuple[str, ...], start: int) -> int:
     """Last line of the definition starting at `start` (1-based) when the graph has no end line for it: the line
     before the next one indented no deeper than the definition itself (closing brackets excepted, and lines inside
@@ -192,7 +196,10 @@ def snippet(rid: str, n: dict, max_lines: int = 80) -> dict | None:
         # the stored end line is where the next symbol starts, so a class would stop before its own methods
         known = (n.get("end_line") or 0) > line and n.get("kind") != "class"
         last = n["end_line"] if known else _block_end(lines, line)
-        if known and (nxt := _decorated_start(lines, last + 1)) <= last:
+        inner = known and last < len(lines) and _indent(lines[last]) > _indent(lines[line - 1])
+        if inner and (own := _block_end(lines, line)) > last:
+            last = own   # the next symbol is defined inside this one, which goes on after it
+        elif known and (nxt := _decorated_start(lines, last + 1)) <= last:
             # the next symbol's decorators are its own, and so are the blank lines before them
             last = nxt - 1
             while last > line and not lines[last - 1].strip():
