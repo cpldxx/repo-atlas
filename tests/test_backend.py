@@ -149,6 +149,25 @@ def test_code_of_a_function_keeps_going_through_a_multi_line_string():
     assert query._block_end(src, 12) == 16      # the string closes mid-line; the next column-0 line still ends it
 
 
+def test_block_end_of_classes_whose_header_takes_several_lines():
+    from repo_atlas import query
+    # Graphify gives a Java, C# or PHP class the line of its first annotation, and an opening brace or a C++
+    # "public:" often sits at the column of the class itself: none of them ends the class
+    php = ("final class User", "{", "    private $name;", "}", "", "function helper($a)", "{", "    return $a;", "}")
+    assert query._block_end(php, 1) == 4
+    assert query._block_end(php, 6) == 9
+    java = ("@Service", '@Path({"/a", "/b"})', "@Table(", '    name = "users"', ")", "public class Svc {",
+            "    int n;", "}", "", "@Entity", "class Other {", "}")
+    assert query._block_end(java, 1) == 8        # stops before the next class's annotation
+    assert query._block_end(java, 10) == 12
+    csharp = ("[ApiController]", "public class Ctl", "    : Base", "{", "    int n;", "}", "public class Next", "{", "}")
+    assert query._block_end(csharp, 1) == 6
+    cpp = ("class Widget", "{", "public:", "    int size();", "private:  // state", "    int n;", "};", "int other;")
+    assert query._block_end(cpp, 1) == 7
+    inline = ("@Bean Foo foo() {", "    return x;", "}", "Bar bar() {", "}")
+    assert query._block_end(inline, 1) == 3      # the definition is on the annotation's own line
+
+
 def test_github_links_work_for_paths_with_characters_a_url_treats_specially():
     from repo_atlas import query
     repo = {"url": "https://github.com/o/r", "commit_sha": "abc"}
@@ -236,9 +255,12 @@ def test_code_of_a_function_runs_through_the_functions_inside_it(tmp_path, monke
     assert snip["text"].splitlines()[-1] == "    return app"
     short = code("app.py", 1, 4, max_lines=6)
     assert (short["end"], short["truncated"]) == (6, True)   # code that is left out is said to be left out
-    # a brace on its own line looks like the end of the function: never show less than up to the inner one
+    # an opening brace on its own line belongs to the function
     (src / "app.js").write_text("function outer()\n{\n  let x = 1;\n  function inner() { return x; }\n  return inner();\n}\n")
-    assert code("app.js", 1, 3)["end"] == 3
+    assert code("app.js", 1, 3)["end"] == 6
+    # a comment before the brace looks like the end of the function: never show less than up to the inner one
+    (src / "odd.js").write_text("function outer()\n// why\n{\n  function inner() { return 1; }\n  return inner();\n}\n")
+    assert code("odd.js", 1, 3)["end"] == 3
     # an indented symbol that comes after the function, not inside it, leaves its end alone
     (src / "late.py").write_text("def first():\n    return 1\n\nif FAST:\n    def second():\n        return 2\n")
     assert code("late.py", 1, 4)["end"] == 4

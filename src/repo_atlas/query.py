@@ -68,20 +68,55 @@ def _indent(text: str) -> int:
     return len(text) - len(text.lstrip())
 
 
+_ANNOTATIONS = re.compile(r"(?:(?:@[\w.:]+|#?\[.*\])\s*)+")
+_ACCESS_LABEL = re.compile(r"(?:public|protected|private)(?:\s+\w+)?\s*:\s*(?://.*)?$")
+
+
+def _named_line(lines: tuple[str, ...], start: int) -> int:
+    """The line (1-based) that names the definition starting at `start`. The graph gives the line of `def` itself in
+    Python, but in Java, C# and PHP the line of the first annotation (`@Service`, `[ApiController]`, `#[Route]`)."""
+    i = start
+    while i < len(lines):
+        text = lines[i - 1].strip()
+        if not text.startswith(("@", "[", "#[")):
+            break
+        depth = _depth(text)
+        if depth > 0 and not text.endswith("{"):   # an annotation whose arguments go on over the next lines
+            while depth > 0 and i < len(lines):
+                i += 1
+                depth += _depth(lines[i - 1])
+        else:
+            bare = re.sub(r"\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'", "", text)
+            while bare != (less := re.sub(r"\([^()]*\)", "", bare)):
+                bare = less
+            if not _ANNOTATIONS.fullmatch(bare):
+                break   # the definition follows on the annotation's own line
+        i += 1
+    return min(i, len(lines))
+
+
 def _block_end(lines: tuple[str, ...], start: int) -> int:
     """Last line of the definition starting at `start` (1-based) when the graph has no end line for it: the line
-    before the next one indented no deeper than the definition itself (closing brackets excepted, and lines inside
-    a triple-quoted string, which may sit at any column)."""
-    first = lines[start - 1] if 0 < start <= len(lines) else ""
-    indent = len(first) - len(first.lstrip())
+    before the next one indented no deeper than the definition itself. Lines that may sit at its own column without
+    ending it: its annotations, its opening brace, closing brackets, C++ labels like `public:`, and anything inside
+    a triple-quoted string."""
+    if not 0 < start <= len(lines):
+        return start
+    named = _named_line(lines, start)
+    first = lines[named - 1]
+    indent = _indent(first)
+    opened = "{" in first
     quote = _open_string(first, None)
-    end = start
-    for i in range(start, len(lines)):
+    end = named
+    for i in range(named, len(lines)):
         text = lines[i]
-        if (not quote and text.strip() and len(text) - len(text.lstrip()) <= indent
-                and not text.lstrip().startswith((")", "]", "}"))):
-            break
-        if text.strip():
+        bare = text.lstrip()
+        if not quote and bare and _indent(text) <= indent and not bare.startswith((")", "]", "}")):
+            if bare.startswith("{") and not opened:
+                opened = True
+            elif not _ACCESS_LABEL.match(bare):
+                break
+        if bare:
             end = i + 1
         quote = _open_string(text, quote)
     return end
