@@ -26,6 +26,9 @@ CODE_EXT = {
     ".scala", ".m", ".mm", ".lua", ".dart", ".ex", ".exs", ".erl", ".hs", ".ml", ".zig",
     ".sh", ".bash", ".vue", ".svelte", ".r", ".jl", ".pl", ".sql",
 }
+# Graphify marks what can be called (`_callable`) in most languages, but not in these. There a function is known by its
+# "()" label and a type by having methods.
+UNMARKED_EXT = {".rs", ".sh", ".bash", ".ex", ".exs", ".jl", ".zig"}
 TEST_SEG = {"tests", "test", "__tests__", "spec", "specs", "e2e", "testing", "__mocks__", "fixtures"}
 EXAMPLE_SEG = {
     "examples", "example", "samples", "sample", "demo", "demos", "docs", "doc",
@@ -173,10 +176,23 @@ def build(graph: dict) -> dict:
     })
     files = set(fileset)
 
+    has_methods = {e.get("source") for e in links if e.get("relation") == "method"}
+
+    def unmarked(n: dict) -> bool:
+        return os.path.splitext(n.get("source_file") or "")[1].lower() in UNMARKED_EXT
+
+    def is_class(gid: str) -> bool:
+        n = gnodes[gid]
+        return bool(n.get("_callable_class")) or (unmarked(n) and gid in has_methods)
+
+    def is_symbol(gid: str) -> bool:
+        n = gnodes[gid]
+        return bool(n.get("_callable")) or is_class(gid) or (unmarked(n) and (n.get("label") or "").endswith("()"))
+
     sym = {
         gid: n for gid, n in gnodes.items()
         if n.get("file_type") == "code" and n.get("source_file") in files
-        and n.get("type") != "package" and (n.get("_callable") or n.get("_callable_class"))
+        and n.get("type") != "package" and is_symbol(gid)
     }
 
     def home(gid: str) -> str | None:
@@ -227,10 +243,10 @@ def build(graph: dict) -> dict:
     for gid, n in sym.items():
         label = (n.get("label") or gid).strip()
         own = owner.get(gid)
-        kind = "class" if n.get("_callable_class") else "function"
+        kind = "class" if is_class(gid) else "function"
         if own:
             label = f"{(gnodes[own].get('label') or '').rstrip('()')}.{label.lstrip('.')}"
-            if gnodes[own].get("_callable_class") and kind == "function":
+            if is_class(own) and kind == "function":
                 kind = "method"
         s = mk("s:" + gid, 0, kind, label, "f:" + n["source_file"], n["source_file"])
         s["line"] = _line(n.get("source_location"))

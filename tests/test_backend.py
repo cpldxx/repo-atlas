@@ -91,6 +91,32 @@ def test_levels_and_containment(built):
     assert n["s:login"]["end_line"] == 19
 
 
+def test_functions_are_found_in_languages_graphify_leaves_unmarked():
+    """Graphify marks what can be called in most languages, but not in Rust, shell, Elixir, Julia or Zig: a repository
+    written in one of them had no symbols at all, so no functions to open, search or follow calls between."""
+    def plain(i, label, path, line):
+        return {"id": i, "label": label, "file_type": "code", "source_file": path, "source_location": f"L{line}"}
+
+    built = layering.build({
+        "nodes": [
+            file_node("lib", "src/lib.rs"), plain("limit", "LIMIT", "src/lib.rs", 1), plain("sq", "Sq", "src/lib.rs", 3),
+            plain("sq_area", ".area()", "src/lib.rs", 6), plain("square", "square()", "src/lib.rs", 10),
+            file_node("sh", "src/run.sh"), plain("sh_script", "run.sh script", "src/run.sh", 1), plain("go", "go()", "src/run.sh", 2),
+            file_node("js", "src/a.js"), plain("js_data", "handlers()", "src/a.js", 1),
+        ],
+        "links": [
+            link("lib", "limit", "contains"), link("lib", "sq", "contains"), link("lib", "square", "contains"),
+            link("sq", "sq_area", "method"), link("sq_area", "square", "calls"), link("sh_script", "go", "calls"),
+        ],
+    })
+    n = by_id(built)
+    found = {i: (n[i]["kind"], n[i]["label"]) for i in n if n[i]["level"] == 0}
+    assert found == {"s:sq": ("class", "Sq"), "s:sq_area": ("method", "Sq.area()"), "s:square": ("function", "square()"),
+                     "s:go": ("function", "go()")}   # not constants, a script's own node, or a language that is marked
+    assert n["s:sq"]["meta"]["members"] == ["s:sq_area"]
+    assert [(e["src"], e["dst"]) for e in built["edges"] if e["level"] == 0] == [("s:sq_area", "s:square")]
+
+
 def test_higher_level_arrows_come_from_real_calls(built):
     e = {(x["level"], x["src"], x["dst"]): x for x in built["edges"]}
     assert e[(0, "s:login", "s:check")]["calls"] == 1
